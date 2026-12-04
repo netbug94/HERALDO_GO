@@ -1,0 +1,27 @@
+name: Mirror to GitLab
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout GitHub Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Push to GitLab
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          GITLAB_REPO_URL: ${{ secrets.GITLAB_REPO_URL }}
+        run: |
+          REPO_URL="${GITLAB_REPO_URL#https://}"
+          REPO_URL="${REPO_URL#http://}"
+
+          git remote add gitlab "https://oauth2:${GITLAB_TOKEN}@${REPO_URL}"
+
+          git push gitlab main:main --force
