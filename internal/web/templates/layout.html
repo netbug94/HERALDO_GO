@@ -1,0 +1,41 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heraldo · {{template "title" .}}</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Cormorant+Garamond:wght@500;600;700&family=Share+Tech+Mono&display=swap">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body data-page="{{.Tab}}" data-wa="{{.WA.State}}">
+<main class="wrap">
+  <header class="top">
+    <div class="brand">
+      <h1 data-text="Heraldo">Heraldo</h1>
+      {{if .CSRF}}
+      <span class="uplink{{if and (eq .WA.State "connected") .Google}} on{{end}}">
+        bonfire uplink <span class="sig">{{if and (eq .WA.State "connected") .Google}}kindled{{else if eq .WA.State "connected"}}google offline{{else}}whatsapp {{.WA.State}}{{end}}</span>
+      </span>
+      {{end}}
+    </div>
+    {{if .CSRF}}
+    <nav class="tabs" aria-label="Sections">
+      <a href="/tasks" {{if eq .Tab "tasks"}}aria-current="page"{{end}}>Tasks</a>
+      <a href="/connections" {{if eq .Tab "connections"}}aria-current="page"{{end}}>
+        Connections{{if or (ne .WA.State "connected") (not .Google)}} <span class="dot" title="Needs attention"></span>{{end}}
+      </a>
+      <a href="/settings" {{if eq .Tab "settings"}}aria-current="page"{{end}}>Settings</a>
+    </nav>
+    <form method="post" action="/logout" class="logout">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="link">Log out</button>
+    </form>
+    {{end}}
+  </header>
+  {{with .Flash}}<p class="flash {{.Kind}}" role="status">{{.Text}}</p>{{end}}
+  {{template "content" .}}
+</main>
+</body>
+</html>{{end}}

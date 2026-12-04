@@ -1,0 +1,8 @@
+{{define "title"}}Google{{end}}
+{{define "content"}}
+<section class="card narrow">
+  <h2>{{if .Data.OK}}Oath sworn{{else}}Oath refused{{end}}</h2>
+  <p>{{.Data.Message}}</p>
+  <p><a class="button" href="/connections">Back to the dashboard</a></p>
+</section>
+{{end}}

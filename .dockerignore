@@ -1,0 +1,6 @@
+.env
+.git
+data
+*.db*
+heraldo
+backups

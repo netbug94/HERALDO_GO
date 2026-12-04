@@ -1,0 +1,56 @@
+{{define "title"}}Tasks{{end}}
+{{define "content"}}
+{{$d := .Data}}
+{{if or (ne .WA.State "connected") (not .Google)}}
+<p class="flash err">
+  {{if ne .WA.State "connected"}}WhatsApp is not connected, so reminders are waiting.{{end}}
+  {{if not .Google}}Google is not connected, so tasks are not being read.{{end}}
+  <a href="/connections">Open Connections</a>
+</p>
+{{end}}
+
+<section class="card">
+  <div class="row">
+    <div>
+      <h2>Today · {{$d.Today}}</h2>
+      <p class="muted">{{$d.Now.Format "15:04"}} in {{$d.Timezone.Name}} · last sync {{ago $d.LastSync}}</p>
+    </div>
+    <form method="post" action="/tasks/sync">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="primary">Sync now</button>
+    </form>
+  </div>
+  {{range $d.SyncErrors}}<p class="flash err">{{.}}</p>{{end}}
+
+  {{if $d.Reminders}}
+  <ul class="reminders">
+    {{range $d.Reminders}}
+    <li class="status-{{.Status}}">
+      <span class="time">{{.LocalTime}}</span>
+      <span class="title">{{.Title}}{{if .Notes}}<small>{{.Notes}}</small>{{end}}</span>
+      <span class="badge">{{.Status}}{{if and (eq .Status "pending") .Attempts}} · {{.Attempts}} tries{{end}}</span>
+      {{if and .LastError (ne .Status "sent")}}<span class="error">{{.LastError}}</span>{{end}}
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <p class="muted">Nothing scheduled for today. Give a Google Task a due date of today and a title like <code>[09:30] Call the bank</code>, or add a calendar event.</p>
+  {{end}}
+</section>
+
+{{if $d.Overdue}}
+<section class="card">
+  <h2>Still pending from earlier days</h2>
+  <p class="muted">These go in the morning summary every day until you complete them or give them a new date in Google Tasks.</p>
+  <ul class="plain">{{range $d.Overdue}}<li>{{.Date}} {{.Time}} · {{.Title}}</li>{{end}}</ul>
+</section>
+{{end}}
+
+{{if $d.Skipped}}
+<section class="card">
+  <h2>Due today without a time</h2>
+  <p class="muted">Add a time at the start of the title, like <code>[14:00]</code>, so Heraldo knows when to remind you.</p>
+  <ul class="plain">{{range $d.Skipped}}<li>{{.}}</li>{{end}}</ul>
+</section>
+{{end}}
+{{end}}

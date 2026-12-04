@@ -1,0 +1,10 @@
+.env
+/data/
+/heraldo
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+.idea/
+.vscode/
+/backups/

@@ -1,0 +1,105 @@
+{{define "title"}}Connections{{end}}
+{{define "content"}}
+{{$d := .Data}}
+<section class="card" id="whatsapp">
+  <div class="row">
+    <h2>WhatsApp</h2>
+    <span class="badge state-{{.WA.State}}">{{.WA.State}}</span>
+  </div>
+  {{if .WA.Error}}<p class="flash err">{{.WA.Error}}</p>{{end}}
+
+  {{if eq .WA.State "unlinked"}}
+    <p>Link the WhatsApp account that will <strong>send</strong> reminders{{if .Sender}} (+{{.Sender}}){{end}}.
+       Reminders go to <strong>+{{.Recipient}}</strong>.</p>
+    <p class="muted">A spare number is safest: Heraldo is an unofficial client, and WhatsApp can ban accounts that use one.</p>
+    <form method="post" action="/whatsapp/link">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="primary">Link WhatsApp</button>
+    </form>
+
+  {{else if eq .WA.State "linking"}}
+    <div class="link-grid">
+      <div>
+        <h3>Scan the QR code</h3>
+        <p class="muted">On the sending phone: WhatsApp → Settings → Linked devices → Link a device.</p>
+        <img id="qr" class="qr" src="/whatsapp/qr.png" alt="Loading QR code…" width="320" height="320">
+      </div>
+      <div>
+        <h3>Or use a code</h3>
+        {{if .WA.PairCode}}
+          <p>On the sending phone, choose <em>Link with phone number instead</em> and type:</p>
+          <p class="pair-code" id="pair-code">{{.WA.PairCode}}</p>
+        {{else}}
+          <p class="muted">Handy when this page is open on the same phone.</p>
+          <form method="post" action="/whatsapp/pair" class="stack">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <label>Sender's number, with country code
+              <input name="phone" inputmode="tel" value="{{if .Sender}}+{{.Sender}}{{end}}" placeholder="+5215512345678" required>
+            </label>
+            <button>Get a pairing code</button>
+          </form>
+        {{end}}
+      </div>
+    </div>
+    <form method="post" action="/whatsapp/cancel">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="link">Cancel</button>
+    </form>
+
+  {{else}}
+    <dl class="facts">
+      {{if .WA.Account}}<dt>Sender</dt><dd>+{{.WA.Account}}</dd>{{end}}
+      <dt>Recipient</dt><dd>+{{.Recipient}}</dd>
+    </dl>
+    <div class="actions">
+      {{if eq .WA.State "connected"}}
+      <form method="post" action="/whatsapp/test">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <button class="primary">Send a test message</button>
+      </form>
+      {{else}}
+      <form method="post" action="/whatsapp/reconnect">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <button class="primary">Reconnect</button>
+      </form>
+      {{end}}
+      <form method="post" action="/whatsapp/unlink" data-confirm="Unlink WhatsApp? You will need to scan a QR code again.">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <button class="danger">Unlink</button>
+      </form>
+    </div>
+  {{end}}
+</section>
+
+<section class="card" id="google">
+  <div class="row">
+    <h2>Google Tasks &amp; Calendar</h2>
+    <span class="badge {{if .Google}}state-connected{{else}}state-unlinked{{end}}">{{if .Google}}connected{{else}}not connected{{end}}</span>
+  </div>
+  {{if .Google}}
+    <p class="muted">Connected {{ago $d.GoogleSince}}. Heraldo reads your tasks and primary calendar, and marks tasks done after reminding you.</p>
+    <form method="post" action="/google/disconnect" data-confirm="Disconnect Google? Reminders stop until you connect again.">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="danger">Disconnect</button>
+    </form>
+  {{else}}
+    <ol class="steps">
+      <li>
+        <form method="post" action="/google/connect">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <button class="primary">Connect Google</button>
+        </form>
+        and approve access.
+      </li>
+      <li>Google then opens <code>{{$d.RedirectURL}}</code>. If that page loads and says “Google is connected”, you're done.</li>
+      <li>If it says the site can't be reached, copy the whole address from the browser bar and paste it here:
+        <form method="post" action="/google/paste" class="stack">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input name="url" placeholder="{{$d.RedirectURL}}?state=…&amp;code=…" required>
+          <button>Finish connecting</button>
+        </form>
+      </li>
+    </ol>
+  {{end}}
+</section>
+{{end}}
