@@ -4,7 +4,6 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/netbug94/heraldo-go/internal/reminders"
 	"github.com/netbug94/heraldo-go/internal/store"
@@ -22,7 +21,7 @@ func TestOverridesAndReset(t *testing.T) {
 		Timezone: "America/Mexico_City",
 	}
 
-	if err := Save(ctx, st, env, map[string]string{Summary: "6:30", Heartbeat: "off", LeadTime: "10", AllDay: "09:00", Timezone: " Asia/Shanghai "}); err != nil {
+	if err := Save(ctx, st, env, map[string]string{Summary: "6:30", Heartbeat: "off", AllDay: "09:00", Timezone: " Asia/Shanghai "}); err != nil {
 		t.Fatal(err)
 	}
 	got, views, err := Effective(ctx, st, env)
@@ -30,7 +29,7 @@ func TestOverridesAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Values{
-		Settings: reminders.Settings{SummaryTime: "06:30", HeartbeatTime: "", AllDayTime: "09:00", LeadTime: 10 * time.Minute},
+		Settings: reminders.Settings{SummaryTime: "06:30", HeartbeatTime: "", AllDayTime: "09:00"},
 		Timezone: "Asia/Shanghai",
 	}
 	if got != want {
@@ -40,7 +39,7 @@ func TestOverridesAndReset(t *testing.T) {
 	for _, v := range views {
 		changed[v.Key] = v.Changed
 	}
-	if !changed[Summary] || !changed[Heartbeat] || !changed[LeadTime] || !changed[Timezone] || changed[AllDay] {
+	if !changed[Summary] || !changed[Heartbeat] || !changed[Timezone] || changed[AllDay] {
 		t.Errorf("changed = %v", changed)
 	}
 

@@ -27,6 +27,9 @@
         Connections{{if or (ne .WA.State "connected") (not .Google)}} <span class="dot" title="Needs attention"></span>{{end}}
       </a>
       <a href="/settings" {{if eq .Tab "settings"}}aria-current="page"{{end}}>Settings</a>
+      <a href="/logs" {{if eq .Tab "logs"}}aria-current="page"{{end}}>
+        Logs{{if .Warnings}} <span class="dot" title="{{.Warnings}} setting warning(s)"></span>{{end}}
+      </a>
     </nav>
     <form method="post" action="/logout" class="logout">
       <input type="hidden" name="csrf" value="{{.CSRF}}">

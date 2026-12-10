@@ -35,7 +35,6 @@ var ErrNotConnected = errors.New("google account not connected")
 
 // Settings can change while Heraldo runs (from the dashboard).
 type Settings struct {
-	LeadTime      time.Duration
 	AllDayTime    string // HH:MM
 	SummaryTime   string // HH:MM
 	HeartbeatTime string // HH:MM, or "" when disabled
@@ -43,8 +42,9 @@ type Settings struct {
 
 // Timing rules that are not user settings.
 const (
-	// LateAfter is how late a reminder can be before it is labelled PAST DUE.
-	LateAfter = 5 * time.Minute
+	// LateAfter is how late a reminder can be and still count as on time.
+	// Later than this it is labelled PAST DUE and a task stays open in Google.
+	LateAfter = 10 * time.Minute
 	// SummaryWait is how long the summary waits for today's Google Tasks
 	// before going out with what Heraldo already knows.
 	SummaryWait = 2 * time.Hour
@@ -214,9 +214,10 @@ func (e *Engine) handleAuthExpired(ctx context.Context) {
 	}
 }
 
-// completeSentTasks marks delivered Google Tasks as done in Google, retrying
-// any that failed before. Tasks that were never delivered are left alone, so
-// you can give them a new date and reuse them.
+// completeSentTasks marks Google Tasks delivered on time as done in Google,
+// retrying any that failed before. Tasks sent late (PAST DUE) or never
+// delivered are left open: you may have missed them, so they stay in Google
+// and show up in the next morning summary until you complete or reschedule them.
 func (e *Engine) completeSentTasks(ctx context.Context) {
 	list, err := e.st.UnfinishedGoogleTasks(ctx)
 	if err != nil {
@@ -235,17 +236,16 @@ func (e *Engine) completeSentTasks(ctx context.Context) {
 // ---- sending ----
 
 func at(day, hhmm string, loc *time.Location) time.Time {
-	t, _ := DueAt(day, hhmm, loc, 0)
+	t, _ := DueAt(day, hhmm, loc)
 	return t
 }
 
 // Tick sends anything that is due. It is safe to call often.
 //
 // The rules:
-//   - On time (within LateAfter): sent normally.
-//   - Late, same day, after the summary time: sent right away as PAST DUE.
-//   - Late, overnight (between midnight and the summary time): held for the
-//     morning summary instead of waking you up.
+//   - On time (within LateAfter): sent normally; a task is marked done in Google.
+//   - Late, still the same day (any hour): sent right away as PAST DUE; a task
+//     stays open in Google.
 //   - Not sent by the end of its day: listed in the next morning summary.
 func (e *Engine) Tick(ctx context.Context) {
 	e.tickMu.Lock()
@@ -278,26 +278,22 @@ func (e *Engine) Tick(ctx context.Context) {
 		return err
 	}
 
-	summaryDone := e.maybeSummary(ctx, cfg, now, today, send)
+	e.maybeSummary(ctx, cfg, now, today, send)
 	e.maybeHeartbeat(ctx, cfg, now, today, send)
 
-	summaryAt := at(today, cfg.SummaryTime, loc)
 	pending, err := e.st.PendingForDate(ctx, today)
 	if err != nil {
 		e.log.Error("list pending reminders", "err", err)
 		return
 	}
 	for _, o := range pending {
-		due, err := DueAt(o.LocalDate, o.LocalTime, loc, cfg.LeadTime)
+		due, err := DueAt(o.LocalDate, o.LocalTime, loc)
 		if err != nil || now.Before(due) || now.Before(o.NextTry) {
 			continue
 		}
+		// Anything due earlier today goes out as soon as possible, at any
+		// hour. Only reminders whose day has ended wait for the summary.
 		late := now.Sub(due) > LateAfter
-		// Overnight: anything that came due before the summary time and was
-		// not sent on time waits for the morning summary instead.
-		if late && summaryAt.Sub(due) > LateAfter && (now.Before(summaryAt) || !summaryDone) {
-			continue
-		}
 		if !e.msg.Ready() {
 			return
 		}
@@ -305,11 +301,11 @@ func (e *Engine) Tick(ctx context.Context) {
 			e.recordFailure(ctx, o, now, err)
 			continue
 		}
-		if err := e.st.MarkSent(ctx, o.Key, time.Now()); err != nil {
+		if err := e.st.MarkSent(ctx, o.Key, time.Now(), late); err != nil {
 			e.log.Error("record sent reminder", "title", o.Title, "err", err)
 		}
 		e.log.Info("reminder sent", "title", o.Title, "late", late)
-		if o.Source == SourceTask && e.src.Connected() {
+		if o.Source == SourceTask && !late && e.src.Connected() {
 			if err := e.src.CompleteTask(ctx, o.ListID, o.SourceID); err == nil {
 				_ = e.st.MarkGoogleDone(ctx, o.Key)
 			} else {
@@ -352,18 +348,18 @@ func (e *Engine) maybeHeartbeat(ctx context.Context, cfg Settings, now time.Time
 }
 
 // maybeSummary sends one morning message listing everything not done:
-// reminders from earlier days that were never delivered, reminders held
-// overnight, and timed Google Tasks from earlier days still not completed.
-// None of these are marked done in Google, so they can be rescheduled.
-// It reports whether today's summary has been dealt with.
-func (e *Engine) maybeSummary(ctx context.Context, cfg Settings, now time.Time, today string, send func(string) error) bool {
+// reminders from earlier days that were never delivered (each listed once,
+// which is the only time a missed calendar event appears), and timed Google
+// Tasks from earlier days still open in Google (listed every morning until
+// completed or rescheduled). None of these are marked done in Google.
+func (e *Engine) maybeSummary(ctx context.Context, cfg Settings, now time.Time, today string, send func(string) error) {
 	summaryAt := at(today, cfg.SummaryTime, now.Location())
 	if now.Before(summaryAt) {
-		return false
+		return
 	}
 	key := "summary:" + today
 	if _, done, _ := e.st.Get(ctx, key); done {
-		return true
+		return
 	}
 	e.mu.RLock()
 	synced := e.tasksSynced == today
@@ -372,24 +368,17 @@ func (e *Engine) maybeSummary(ctx context.Context, cfg Settings, now time.Time, 
 	// Wait for today's task list, but not forever: after SummaryWait, or when
 	// Google is disconnected, send what is already known.
 	if !synced && e.src.Connected() && now.Before(summaryAt.Add(SummaryWait)) {
-		return false
+		return
 	}
 
 	missed, err := e.st.Missed(ctx)
 	if err != nil {
 		e.log.Error("list missed reminders", "err", err)
-		return false
+		return
 	}
-	held, err := e.heldOvernight(ctx, cfg, today, summaryAt)
-	if err != nil {
-		e.log.Error("list held reminders", "err", err)
-		return false
-	}
-
 	var items []Leftover
-	reported := append(missed, held...)
 	seen := map[string]bool{}
-	for _, o := range reported {
+	for _, o := range missed {
 		seen[o.Source+":"+o.SourceID+"@"+o.LocalDate] = true
 		items = append(items, Leftover{SourceID: o.SourceID, Title: o.Title, Date: o.LocalDate, Time: o.LocalTime})
 	}
@@ -402,32 +391,14 @@ func (e *Engine) maybeSummary(ctx context.Context, cfg Settings, now time.Time, 
 	if len(items) > 0 {
 		if err := send(FormatSummary(items, today)); err != nil {
 			e.log.Warn("summary failed; will retry", "err", err)
-			return false
+			return
 		}
 		e.log.Info("morning summary sent", "items", len(items))
 	}
-	for _, o := range reported {
+	for _, o := range missed {
 		_ = e.st.SetStatus(ctx, o.Key, store.StatusReported, "")
 	}
 	_ = e.st.Set(ctx, key, now.Format(time.RFC3339))
-	return true
-}
-
-// heldOvernight lists today's pending reminders that came due more than
-// LateAfter before the summary time and so were held for the summary.
-func (e *Engine) heldOvernight(ctx context.Context, cfg Settings, today string, summaryAt time.Time) ([]store.Occurrence, error) {
-	pending, err := e.st.PendingForDate(ctx, today)
-	if err != nil {
-		return nil, err
-	}
-	var out []store.Occurrence
-	for _, o := range pending {
-		due, err := DueAt(o.LocalDate, o.LocalTime, summaryAt.Location(), cfg.LeadTime)
-		if err == nil && summaryAt.Sub(due) > LateAfter {
-			out = append(out, o)
-		}
-	}
-	return out, nil
 }
 
 // Run syncs every syncEvery and checks for due reminders every tickEvery.

@@ -193,13 +193,9 @@ func nextDay(date string) string {
 	return d.AddDate(0, 0, 1).Format(dateLayout)
 }
 
-// DueAt is when an item should be sent, after subtracting the lead time.
-func DueAt(date, hhmm string, loc *time.Location, lead time.Duration) (time.Time, error) {
-	t, err := time.ParseInLocation(dateLayout+" "+timeLayout, date+" "+hhmm, loc)
-	if err != nil {
-		return time.Time{}, err
-	}
-	return t.Add(-lead), nil
+// DueAt is when an item should be sent: its date and time in loc.
+func DueAt(date, hhmm string, loc *time.Location) (time.Time, error) {
+	return time.ParseInLocation(dateLayout+" "+timeLayout, date+" "+hhmm, loc)
 }
 
 // FormatReminder builds the WhatsApp text for one reminder.

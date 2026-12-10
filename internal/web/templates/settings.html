@@ -1,6 +1,6 @@
 {{define "title"}}Settings{{end}}
 {{define "content"}}
-{{$f := .Data.Fields}}{{$tz := index $f "timezone"}}{{$sum := index $f "summary_time"}}{{$hb := index $f "heartbeat_time"}}{{$ad := index $f "all_day_time"}}{{$lead := index $f "lead_minutes"}}
+{{$f := .Data.Fields}}{{$tz := index $f "timezone"}}{{$sum := index $f "summary_time"}}{{$hb := index $f "heartbeat_time"}}{{$ad := index $f "all_day_time"}}
 <section class="card">
   <h2>Time and reminders</h2>
   <p class="muted">Changes here apply right away and are saved in Heraldo's database. Your <code>.env</code> file is never rewritten: it keeps the defaults, and <strong>Reset</strong> goes back to them.</p>
@@ -51,7 +51,7 @@
     <label class="setting">
       <span class="name">Morning summary{{if $sum.Changed}} <span class="badge">changed</span>{{end}}</span>
       <input type="time" name="summary_time" value="{{$sum.Value}}" required>
-      <small>One message with everything not done: reminders from earlier days that never went out, overdue timed tasks, and late reminders held overnight. <em>.env: {{$sum.EnvValue}}</em></small>
+      <small>One message with everything not done: reminders from earlier days that never went out, and timed tasks still open in Google from earlier days. <em>.env: {{$sum.EnvValue}}</em></small>
     </label>
 
     <div class="setting">
@@ -64,15 +64,9 @@
     </div>
 
     <label class="setting">
-      <span class="name">All-day events{{if $ad.Changed}} <span class="badge">changed</span>{{end}}</span>
+      <span class="name">All-day calendar events{{if $ad.Changed}} <span class="badge">changed</span>{{end}}</span>
       <input type="time" name="all_day_time" value="{{$ad.Value}}" required>
       <small>When to remind you about calendar events that last all day. <em>.env: {{$ad.EnvValue}}</em></small>
-    </label>
-
-    <label class="setting">
-      <span class="name">Remind me early by{{if $lead.Changed}} <span class="badge">changed</span>{{end}}</span>
-      <div class="inline"><input type="number" name="lead_minutes" value="{{$lead.Value}}" min="0" max="720" required> <span>minutes</span></div>
-      <small>0 sends reminders exactly at their time. <em>.env: {{$lead.EnvValue}}</em></small>
     </label>
 
     <div class="actions"><button class="primary">Save</button></div>
@@ -86,9 +80,10 @@
 <section class="card">
   <h2>How late reminders are handled</h2>
   <ul class="plain">
-    <li>Up to 5 minutes late: sent as a normal reminder. More than 5 minutes late: marked PAST DUE.</li>
-    <li>Missed earlier today (for example, Heraldo was down): sent as soon as it's back, marked <strong>PAST DUE</strong>, and the task is marked done.</li>
-    <li>Due overnight and missed, or not sent before the day ended: not sent at night. It goes into the morning summary, and the task is <strong>not</strong> marked done, so you can give it a new date.</li>
+    <li>Up to 10 minutes late: sent as a normal reminder, and the task is marked done in Google. More than 10 minutes late: marked PAST DUE.</li>
+    <li>Missed earlier today (for example, Heraldo was down): sent as soon as it's back, marked <strong>PAST DUE</strong>. The task stays open in Google, since you may have missed it; complete it yourself, or it shows up in the next morning summary.</li>
+    <li>Not sent before its day ended: not sent at night. It goes into the next morning summary, and the task is <strong>not</strong> marked done, so you can give it a new date.</li>
+    <li>Tasks still open in Google from earlier days are in the summary every morning until you complete or reschedule them. A missed calendar event is listed once.</li>
   </ul>
 </section>
 {{end}}

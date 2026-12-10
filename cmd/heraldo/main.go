@@ -19,6 +19,7 @@ import (
 	"github.com/netbug94/heraldo-go/internal/clock"
 	"github.com/netbug94/heraldo-go/internal/config"
 	"github.com/netbug94/heraldo-go/internal/google"
+	"github.com/netbug94/heraldo-go/internal/logbuf"
 	"github.com/netbug94/heraldo-go/internal/reminders"
 	"github.com/netbug94/heraldo-go/internal/settings"
 	"github.com/netbug94/heraldo-go/internal/store"
@@ -71,9 +72,16 @@ func run() error {
 		level = slog.LevelDebug
 	case "warn":
 		level = slog.LevelWarn
+	case "error":
+		level = slog.LevelError
 	}
-	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
+	// Logs go to stdout (docker logs) and to a buffer for the Logs tab.
+	logs := logbuf.New(500)
+	log := slog.New(logbuf.NewHandler(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level}), logs))
 	log.Info("Heraldo starting", "version", version)
+	for _, w := range cfg.Warnings {
+		log.Warn("setting problem: " + w)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -105,7 +113,6 @@ func run() error {
 
 	envSettings := settings.Values{
 		Settings: reminders.Settings{
-			LeadTime:      cfg.LeadTime,
 			AllDayTime:    cfg.AllDayTime,
 			SummaryTime:   cfg.SummaryTime,
 			HeartbeatTime: cfg.HeartbeatTime,
@@ -132,7 +139,7 @@ func run() error {
 		}
 	}()
 
-	srv, err := web.New(ctx, cfg, st, eng, wa, g, tz, envSettings, log.With("module", "web"))
+	srv, err := web.New(ctx, cfg, st, eng, wa, g, tz, envSettings, logs, log.With("module", "web"))
 	if err != nil {
 		return err
 	}
