@@ -11,13 +11,11 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow"
-	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/netbug94/heraldo-go/internal/phone"
 )
@@ -49,6 +47,7 @@ type Manager struct {
 	container *sqlstore.Container
 	recipient string // digits
 	sender    string // digits, optional
+	kv        KV     // remembers the disappearing-messages timer; may be nil
 	log       *slog.Logger
 	waLog     waLog.Logger
 
@@ -58,14 +57,16 @@ type Manager struct {
 	recipientID types.JID
 	linkCancel  context.CancelFunc
 	stopRetry   context.CancelFunc
+	timer       uint32 // chat's disappearing-messages timer in seconds; 0 = off
 }
 
-func New(container *sqlstore.Container, recipient, sender string, log *slog.Logger) *Manager {
+func New(container *sqlstore.Container, recipient, sender string, kv KV, log *slog.Logger) *Manager {
 	store.SetOSInfo("Heraldo", [3]uint32{2, 0, 0})
 	return &Manager{
 		container: container,
 		recipient: recipient,
 		sender:    sender,
+		kv:        kv,
 		log:       log,
 		waLog:     slogAdapter{log: log.With("module", "whatsmeow")},
 		status:    Status{State: StateUnlinked, Since: time.Now()},
@@ -87,6 +88,7 @@ func (m *Manager) Status() Status {
 
 // Start loads the stored session and connects if an account is linked.
 func (m *Manager) Start(ctx context.Context) error {
+	m.loadTimer(ctx)
 	if err := m.newClient(ctx); err != nil {
 		return err
 	}
@@ -153,6 +155,10 @@ func (m *Manager) connectWithRetry(parent context.Context) {
 
 func (m *Manager) onEvent(evt any) {
 	switch e := evt.(type) {
+	case *events.Message:
+		m.watchTimer(e)
+	case *events.HistorySync:
+		m.watchHistory(e)
 	case *events.PairSuccess:
 		if m.sender != "" && !phone.Same(e.ID.User, m.sender) {
 			m.log.Error("a different WhatsApp account was linked; unlinking it", "linked", e.ID.User, "expected", m.sender)
@@ -418,6 +424,7 @@ func (m *Manager) Send(ctx context.Context, text string) error {
 	m.mu.Lock()
 	cli := m.client
 	jid := m.recipientID
+	timer := m.timer
 	m.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -436,7 +443,7 @@ func (m *Manager) Send(ctx context.Context, text string) error {
 		m.recipientID = jid
 		m.mu.Unlock()
 	}
-	_, err := cli.SendMessage(ctx, jid, &waE2E.Message{Conversation: proto.String(text)})
+	_, err := cli.SendMessage(ctx, jid, reminderMessage(text, timer))
 	return err
 }
 

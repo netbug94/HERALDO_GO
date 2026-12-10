@@ -105,7 +105,7 @@ func run() error {
 		return err
 	}
 
-	wa := whatsapp.New(container, cfg.RecipientPhone, cfg.SenderPhone, log.With("module", "whatsapp"))
+	wa := whatsapp.New(container, cfg.RecipientPhone, cfg.SenderPhone, st, log.With("module", "whatsapp"))
 	if err := wa.Start(ctx); err != nil {
 		return err
 	}
