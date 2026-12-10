@@ -98,6 +98,8 @@ If `SENDER_PHONE` is set, linking any other account is refused.
 
 If the Google login ever expires, Heraldo sends you a WhatsApp message asking you to connect again.
 
+**Disappearing messages:** reminders follow the chat's disappearing-messages timer. Turn it on or off from either phone (the sender's or the recipient's) and Heraldo picks up the change; with it off, reminders are normal messages.
+
 ## Change settings from the dashboard
 
 The **Settings** tab changes the timezone, summary time, heartbeat (or turns it off) and all-day calendar event time. Changes apply right away and are saved in Heraldo's database. Your `.env` is never rewritten; it holds the defaults, and **Reset all to .env** goes back to them.
