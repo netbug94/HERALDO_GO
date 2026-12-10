@@ -10,7 +10,7 @@
   <ul class="warnings">
     {{range $d.Warnings}}<li>{{.}}</li>{{end}}
   </ul>
-  <p class="muted">These come from your <code>.env</code>. Heraldo is running with the defaults shown. Fix the file, then restart Heraldo (<code>bash scripts/RISE.sh</code>) to clear them.</p>
+  <p class="muted">These come from your <code>.env</code>. Heraldo is running with the defaults shown. Fix the file, then restart Heraldo (<code>bash scripts/RESTART.sh</code>) to clear them.</p>
   {{else}}
   <p class="muted">Every setting in <code>.env</code> is valid.</p>
   {{end}}

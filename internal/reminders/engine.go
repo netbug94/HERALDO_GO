@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
@@ -71,6 +72,8 @@ type Engine struct {
 	log   *slog.Logger
 	gap   time.Duration
 
+	clockPoll, clockMaxWait time.Duration // see waitForClock
+
 	syncMu sync.Mutex // one sync at a time
 	tickMu sync.Mutex // one dispatch pass at a time
 
@@ -84,7 +87,8 @@ type Engine struct {
 }
 
 func NewEngine(cfg Settings, st *store.Store, src Source, msg Messenger, c Clock, log *slog.Logger) *Engine {
-	return &Engine{cfg: cfg, st: st, src: src, msg: msg, clock: c, log: log, gap: sendGap}
+	return &Engine{cfg: cfg, st: st, src: src, msg: msg, clock: c, log: log, gap: sendGap,
+		clockPoll: 10 * time.Second, clockMaxWait: 15 * time.Minute}
 }
 
 func (e *Engine) Settings() Settings {
@@ -162,6 +166,7 @@ func (e *Engine) Sync(ctx context.Context) error {
 	}
 
 	e.setSyncResult(now, problems, overdue, skipped, tasksOK, today)
+	_ = e.st.Set(ctx, clockKey, strconv.FormatInt(now.Unix(), 10))
 	_ = e.st.Prune(ctx, now.AddDate(0, 0, -14).Format(dateLayout))
 	if len(problems) > 0 {
 		return errors.New(problems[0])
@@ -401,8 +406,50 @@ func (e *Engine) maybeSummary(ctx context.Context, cfg Settings, now time.Time, 
 	_ = e.st.Set(ctx, key, now.Format(time.RFC3339))
 }
 
+const clockKey = "clock:last_seen"
+
+// waitForClock holds off until the system clock is at least the last time
+// Heraldo saw. Boards without a clock battery (Orange Pi, Raspberry Pi) can
+// boot with an old time until they reach a time server; acting on it would
+// treat yesterday as today. It gives up after clockMaxWait.
+func (e *Engine) waitForClock(ctx context.Context) {
+	raw, ok, err := e.st.Get(ctx, clockKey)
+	if err != nil || !ok {
+		return
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return
+	}
+	last := time.Unix(n, 0)
+	deadline := time.Now().Add(e.clockMaxWait)
+	warned := false
+	for e.clock.Now().Before(last.Add(-time.Minute)) {
+		if time.Now().After(deadline) {
+			e.log.Warn("system clock is still earlier than Heraldo's last run; continuing anyway", "now", e.clock.Now().Format(time.RFC3339), "last_seen", last.Format(time.RFC3339))
+			return
+		}
+		if !warned {
+			e.log.Warn("system clock looks out of date (earlier than Heraldo's last run); waiting for it to sync", "now", e.clock.Now().Format(time.RFC3339), "last_seen", last.Format(time.RFC3339))
+			warned = true
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(e.clockPoll):
+		}
+	}
+	if warned {
+		e.log.Info("system clock is in sync; starting", "now", e.clock.Now().Format(time.RFC3339))
+	}
+}
+
 // Run syncs every syncEvery and checks for due reminders every tickEvery.
 func (e *Engine) Run(ctx context.Context, syncEvery, tickEvery time.Duration) {
+	e.waitForClock(ctx)
+	if ctx.Err() != nil {
+		return
+	}
 	syncNow := func() {
 		if err := e.Sync(ctx); err != nil && !errors.Is(err, ErrNotConnected) {
 			e.log.Warn("sync finished with problems", "err", err)

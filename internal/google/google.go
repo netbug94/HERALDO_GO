@@ -365,5 +365,9 @@ func (c *Client) CompleteTask(ctx context.Context, listID, taskID string) error 
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	_, err = svc.Tasks.Patch(listID, taskID, &tasks.Task{Status: "completed"}).Context(ctx).Do()
+	var ge *googleapi.Error
+	if errors.As(err, &ge) && (ge.Code == http.StatusNotFound || ge.Code == http.StatusGone) {
+		return nil // deleted in Google since the reminder went out: nothing left to complete
+	}
 	return err
 }
