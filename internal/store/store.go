@@ -86,7 +86,10 @@ CREATE INDEX IF NOT EXISTS heraldo_occ_date ON heraldo_occurrences(local_date, s
 	if _, err := s.DB.ExecContext(ctx, schema); err != nil {
 		return fmt.Errorf("migrate schema: %w", err)
 	}
-	return s.ensureColumn(ctx, "heraldo_occurrences", "next_try_at", "INTEGER NOT NULL DEFAULT 0")
+	if err := s.ensureColumn(ctx, "heraldo_occurrences", "next_try_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	return s.ensureColumn(ctx, "heraldo_occurrences", "sent_late", "INTEGER NOT NULL DEFAULT 0")
 }
 
 // ensureColumn adds a column to databases created by an earlier version.
@@ -159,22 +162,24 @@ type Occurrence struct {
 	SentAt     time.Time
 	GoogleDone bool
 	NextTry    time.Time // zero means "as soon as it is due"
+	SentLate   bool      // went out PAST DUE, so it is left open in Google
 }
 
 const occCols = `key, source, source_id, list_id, title, notes, local_date, local_time, all_day,
-	status, attempts, last_error, sent_at, google_done, next_try_at`
+	status, attempts, last_error, sent_at, google_done, next_try_at, sent_late`
 
 func scanOcc(row interface{ Scan(...any) error }) (Occurrence, error) {
 	var o Occurrence
-	var allDay, googleDone int
+	var allDay, googleDone, sentLate int
 	var sentAt, nextTry int64
 	err := row.Scan(&o.Key, &o.Source, &o.SourceID, &o.ListID, &o.Title, &o.Notes, &o.LocalDate,
-		&o.LocalTime, &allDay, &o.Status, &o.Attempts, &o.LastError, &sentAt, &googleDone, &nextTry)
+		&o.LocalTime, &allDay, &o.Status, &o.Attempts, &o.LastError, &sentAt, &googleDone, &nextTry, &sentLate)
 	if nextTry > 0 {
 		o.NextTry = time.Unix(nextTry, 0)
 	}
 	o.AllDay = allDay == 1
 	o.GoogleDone = googleDone == 1
+	o.SentLate = sentLate == 1
 	if sentAt > 0 {
 		o.SentAt = time.Unix(sentAt, 0)
 	}
@@ -271,9 +276,10 @@ func (s *Store) Missed(ctx context.Context) ([]Occurrence, error) {
 	return s.queryOccs(ctx, `status = 'missed' ORDER BY local_date, local_time`)
 }
 
-// UnfinishedGoogleTasks lists sent Google Tasks not yet marked completed in Google.
+// UnfinishedGoogleTasks lists Google Tasks sent on time but not yet marked
+// completed in Google. Tasks sent late are left for the user to complete.
 func (s *Store) UnfinishedGoogleTasks(ctx context.Context) ([]Occurrence, error) {
-	return s.queryOccs(ctx, `source = 'task' AND status IN ('sent') AND google_done = 0`)
+	return s.queryOccs(ctx, `source = 'task' AND status = 'sent' AND sent_late = 0 AND google_done = 0`)
 }
 
 func (s *Store) SetStatus(ctx context.Context, key, status, lastError string) error {
@@ -282,11 +288,15 @@ func (s *Store) SetStatus(ctx context.Context, key, status, lastError string) er
 	return err
 }
 
-// MarkSent records a delivery. It is a single statement, so a crash cannot
-// leave the record half-written.
-func (s *Store) MarkSent(ctx context.Context, key string, at time.Time) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE heraldo_occurrences SET status = 'sent', last_error = '', sent_at = ?, updated_at = ? WHERE key = ?`,
-		at.Unix(), time.Now().Unix(), key)
+// MarkSent records a delivery and whether it went out late. It is a single
+// statement, so a crash cannot leave the record half-written.
+func (s *Store) MarkSent(ctx context.Context, key string, at time.Time, late bool) error {
+	lateInt := 0
+	if late {
+		lateInt = 1
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE heraldo_occurrences SET status = 'sent', last_error = '', sent_at = ?, sent_late = ?, updated_at = ? WHERE key = ?`,
+		at.Unix(), lateInt, time.Now().Unix(), key)
 	return err
 }
 

@@ -190,6 +190,26 @@ button.link:hover { color: var(--neon); box-shadow: none; }
 .inline span { font-family: var(--mono); font-size: .85rem; color: var(--ash-dim); }
 .check { display: flex; align-items: center; gap: 8px; }
 
+/* ---- logs ---- */
+.badge.warn { color: var(--gold); border-color: var(--gold); }
+.badge.ok { color: var(--ok); border-color: rgba(60, 255, 180, .5); }
+.warnings { list-style: none; margin: 12px 0 8px; padding: 0; }
+.warnings li { font: .9rem/1.5 var(--mono); color: var(--gold); padding: 8px 12px; margin-bottom: 6px;
+  border-left: 2px solid var(--gold); background: rgba(232, 166, 74, .06); }
+.log-controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.log { list-style: none; margin: 14px 0 6px; padding: 10px 12px; max-height: 60vh; overflow: auto;
+  font: .8rem/1.55 var(--mono); background: rgba(0, 0, 0, .45); border: 1px solid var(--iron); }
+.log li { white-space: pre-wrap; word-break: break-word; color: var(--ash); }
+.log .t { color: #5c5a66; }
+.log .l { display: inline-block; min-width: 5ch; color: var(--neon); }
+.log .a { color: var(--ash-dim); }
+.log .lvl-DEBUG .l, .log .lvl-DEBUG .m { color: #5c5a66; }
+.log .lvl-WARN .l, .log .lvl-WARN .m { color: var(--gold); }
+.log .lvl-ERROR .l, .log .lvl-ERROR .m { color: var(--hex); }
+.log.problems-only .lvl-DEBUG, .log.problems-only .lvl-INFO { display: none; }
+.log .empty { color: var(--ash-dim); }
+.log-status { font: .78rem var(--mono); }
+
 @media (max-width: 520px) {
   h1 { font-size: 1.55rem; }
   .card { padding: 18px 16px; }

@@ -7,7 +7,6 @@ package settings
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -21,12 +20,11 @@ const (
 	Summary   = "summary_time"
 	Heartbeat = "heartbeat_time" // "off" disables it
 	AllDay    = "all_day_time"
-	LeadTime  = "lead_minutes"
 	Timezone  = "timezone"
 )
 
 // Keys lists every setting the dashboard can change.
-var Keys = []string{Timezone, Summary, Heartbeat, AllDay, LeadTime}
+var Keys = []string{Timezone, Summary, Heartbeat, AllDay}
 
 // Values is everything the dashboard can change.
 type Values struct {
@@ -72,8 +70,6 @@ func format(s Values, key string) string {
 		return s.HeartbeatTime
 	case AllDay:
 		return s.AllDayTime
-	case LeadTime:
-		return strconv.Itoa(int(s.LeadTime / time.Minute))
 	}
 	return ""
 }
@@ -101,12 +97,6 @@ func Validate(key, value string) (string, error) {
 			return "", fmt.Errorf("%q is not a 24-hour time like 07:30", value)
 		}
 		return t.Format("15:04"), nil
-	case LeadTime:
-		n, err := strconv.Atoi(value)
-		if err != nil || n < 0 || n > 720 {
-			return "", fmt.Errorf("lead time must be between 0 and 720 minutes")
-		}
-		return strconv.Itoa(n), nil
 	}
 	return "", fmt.Errorf("unknown setting %q", key)
 }
@@ -125,9 +115,6 @@ func apply(s *Values, key, value string) {
 		}
 	case AllDay:
 		s.AllDayTime = value
-	case LeadTime:
-		n, _ := strconv.Atoi(value)
-		s.LeadTime = time.Duration(n) * time.Minute
 	}
 }
 

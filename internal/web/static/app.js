@@ -59,6 +59,68 @@ document.addEventListener('submit', (e) => {
   });
 })();
 
+// Logs tab: follow new log lines live.
+(() => {
+  const list = document.getElementById('log');
+  if (!list) return;
+  const status = document.getElementById('log-status');
+  const pauseBtn = document.getElementById('log-pause');
+  const problems = document.getElementById('log-problems');
+  let after = Number(list.dataset.after || 0);
+  let paused = false;
+  const max = 1000;
+
+  problems.checked = localStorage.getItem('heraldo-log-problems') === '1';
+  const applyFilter = () => {
+    list.classList.toggle('problems-only', problems.checked);
+    localStorage.setItem('heraldo-log-problems', problems.checked ? '1' : '0');
+  };
+  problems.addEventListener('change', applyFilter);
+  applyFilter();
+
+  pauseBtn.addEventListener('click', () => {
+    paused = !paused;
+    pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+    status.textContent = paused ? 'Paused.' : 'Updating every 2 seconds.';
+  });
+
+  const span = (cls, text) => {
+    const s = document.createElement('span');
+    s.className = cls;
+    s.textContent = text;
+    return s;
+  };
+  list.scrollTop = list.scrollHeight;
+
+  const poll = async () => {
+    if (paused || document.visibilityState !== 'visible') return;
+    try {
+      const res = await fetch('/api/logs?after=' + after, { cache: 'no-store' });
+      if (res.status === 401) { window.location.reload(); return; }
+      if (!res.ok) return;
+      const lines = await res.json();
+      if (!lines.length) return;
+      const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+      const empty = list.querySelector('.empty');
+      if (empty) empty.remove();
+      for (const l of lines) {
+        const li = document.createElement('li');
+        li.className = 'lvl-' + l.level;
+        li.append(span('t', l.time), ' ', span('l', l.level), ' ', span('m', l.msg));
+        if (l.attrs) li.append(' ', span('a', l.attrs));
+        list.append(li);
+        after = l.seq;
+      }
+      while (list.children.length > max) list.firstElementChild.remove();
+      if (atBottom) list.scrollTop = list.scrollHeight;
+      status.textContent = 'Updating every 2 seconds.';
+    } catch (_) {
+      status.textContent = 'Lost contact with Heraldo; retrying…';
+    }
+  };
+  setInterval(poll, 2000);
+})();
+
 // Keep the Tasks page current.
 if (document.body.dataset.page === 'tasks') {
   setInterval(() => {

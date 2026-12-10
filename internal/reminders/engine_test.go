@@ -159,6 +159,9 @@ func TestLateReminderIsMarkedPastDue(t *testing.T) {
 	if !strings.Contains(h.msg.sent[0], "PAST DUE") {
 		t.Errorf("message = %q", h.msg.sent[0])
 	}
+	if len(h.src.completed) != 0 {
+		t.Errorf("a late task must stay open in Google: %v", h.src.completed)
+	}
 }
 
 func TestNothingIsLostWhileWhatsAppIsDown(t *testing.T) {
@@ -310,8 +313,9 @@ func TestSummaryIncludesMissedAndOverdue(t *testing.T) {
 }
 
 // Server down from 23:00 to 03:00: yesterday's 23:30 reminder is not sent at
-// 03:00, and neither is today's 01:00 one. Both go in the 07:00 summary.
-func TestNothingSentOvernightAfterDowntime(t *testing.T) {
+// 03:00 (its day is over; it goes in the 07:00 summary), but today's 01:00 one
+// is sent right away as PAST DUE, since it is still its day.
+func TestDowntimeOverMidnight(t *testing.T) {
 	h := newHarness(t, "2026-12-03 22:00")
 	h.src.events = []EventInput{h.event("late", "Take pills", "2026-12-03", 23, 30)}
 	h.sync()
@@ -320,20 +324,48 @@ func TestNothingSentOvernightAfterDowntime(t *testing.T) {
 	h.src.events = []EventInput{h.event("night", "Night alarm", "2026-12-04", 1, 0)}
 	h.sync()
 	h.tick()
-	h.wantSent(0)
+	h.wantSent(1)
+	if s := h.msg.sent[0]; !strings.Contains(s, "PAST DUE") || !strings.Contains(s, "Night alarm") {
+		t.Fatalf("catch-up = %q", s)
+	}
 
 	h.at("2026-12-04 07:00")
 	h.tick()
-	h.wantSent(1)
-	if s := h.msg.sent[0]; !strings.Contains(s, "Take pills") || !strings.Contains(s, "today 01:00 · 🗓️ Night alarm") {
+	h.wantSent(2)
+	if s := h.msg.sent[1]; !strings.Contains(s, "Take pills") || strings.Contains(s, "Night alarm") {
 		t.Fatalf("summary = %q", s)
 	}
-	h.at("2026-12-04 07:01")
-	h.tick()
-	h.wantSent(1) // the held reminder is not sent again on its own
 }
 
-// An on-time reminder at night is still sent; only late ones are held.
+// A missed calendar event is in one morning summary only: Google Calendar has
+// no "done", so it is not repeated. An open task is repeated every morning.
+func TestMissedEventListedOnceOpenTaskEveryDay(t *testing.T) {
+	h := newHarness(t, "2026-12-03 08:00")
+	h.src.events = []EventInput{h.event("e1", "Dentist", "2026-12-03", 15, 0)}
+	h.src.tasks = []TaskInput{{ID: "t1", Title: "[10:00] File taxes", Due: "2026-12-03T00:00:00.000Z"}}
+	h.sync()
+	h.msg.ready = false // down for the rest of the day
+
+	h.at("2026-12-04 07:00")
+	h.msg.ready = true
+	h.src.events = nil
+	h.sync()
+	h.tick()
+	h.wantSent(1)
+	if s := h.msg.sent[0]; !strings.Contains(s, "Dentist") || !strings.Contains(s, "File taxes") {
+		t.Fatalf("day 1 summary = %q", s)
+	}
+
+	h.at("2026-12-05 07:00")
+	h.sync()
+	h.tick()
+	h.wantSent(2)
+	if s := h.msg.sent[1]; strings.Contains(s, "Dentist") || !strings.Contains(s, "File taxes") {
+		t.Fatalf("day 2 summary = %q", s)
+	}
+}
+
+// An on-time reminder at night is sent at its time.
 func TestOnTimeNightReminderIsSent(t *testing.T) {
 	h := newHarness(t, "2026-12-04 00:30")
 	h.src.events = []EventInput{h.event("e", "Night alarm", "2026-12-04", 1, 0)}
@@ -344,7 +376,8 @@ func TestOnTimeNightReminderIsSent(t *testing.T) {
 }
 
 // Back up during the day: a reminder missed earlier today is sent right away
-// as PAST DUE and, being sent the same day, marked done in Google.
+// as PAST DUE. It stays open in Google, so if it is still not done the next
+// morning it is in the summary.
 func TestSameDayCatchUpIsSentImmediately(t *testing.T) {
 	h := newHarness(t, "2026-12-04 08:00")
 	h.src.tasks = []TaskInput{{ID: "t1", Title: "[09:00] Call mom", Due: "2026-12-04T00:00:00.000Z"}}
@@ -357,8 +390,22 @@ func TestSameDayCatchUpIsSentImmediately(t *testing.T) {
 	h.msg.ready = true
 	h.tick()
 	h.wantSent(1) // nothing overdue from earlier days, so no summary either
-	if !strings.Contains(h.msg.sent[0], "PAST DUE") || len(h.src.completed) != 1 {
+	if !strings.Contains(h.msg.sent[0], "PAST DUE") || len(h.src.completed) != 0 {
 		t.Fatalf("sent=%q completed=%v", h.msg.sent, h.src.completed)
+	}
+
+	h.sync() // the next sync must not complete it either
+	if len(h.src.completed) != 0 {
+		t.Fatalf("sync completed a late task: %v", h.src.completed)
+	}
+
+	// Still not done in Google the next morning: it is in the summary.
+	h.at("2026-12-05 09:00")
+	h.sync()
+	h.tick()
+	h.wantSent(2)
+	if !strings.Contains(h.msg.sent[1], "Call mom") || len(h.src.completed) != 0 {
+		t.Fatalf("summary=%q completed=%v", h.msg.sent[1], h.src.completed)
 	}
 }
 
@@ -426,24 +473,13 @@ func TestHeartbeatFiresOnceEvenIfMinuteIsMissed(t *testing.T) {
 	h.wantSent(2)
 }
 
-func TestLeadTime(t *testing.T) {
-	h := newHarness(t, "2026-12-04 08:45")
-	h.eng.SetSettings(Settings{AllDayTime: "09:00", SummaryTime: "07:00", LeadTime: 15 * time.Minute})
-	h.src.tasks = []TaskInput{{ID: "t1", Title: "[09:00] Leave", Due: "2026-12-04T00:00:00.000Z"}}
-	h.sync()
-	h.tick()
-	h.wantSent(1)
-	if strings.Contains(h.msg.sent[0], "PAST DUE") {
-		t.Errorf("a lead-time alert is not late: %q", h.msg.sent[0])
-	}
-}
-
-// Up to 5 minutes late still counts as on time; more is PAST DUE.
-func TestPastDueStartsAfterFiveMinutes(t *testing.T) {
+// Up to 10 minutes late still counts as on time and completes the task;
+// more is PAST DUE and leaves it open in Google.
+func TestPastDueStartsAfterTenMinutes(t *testing.T) {
 	for _, c := range []struct {
 		now  string
 		late bool
-	}{{"09:05", false}, {"09:06", true}, {"09:10", true}} {
+	}{{"09:00", false}, {"09:10", false}, {"09:11", true}, {"09:45", true}} {
 		h := newHarness(t, "2026-12-04 08:00")
 		h.src.tasks = []TaskInput{{ID: "t1", Title: "[09:00] Standup", Due: "2026-12-04T00:00:00.000Z"}}
 		h.sync()
@@ -452,6 +488,9 @@ func TestPastDueStartsAfterFiveMinutes(t *testing.T) {
 		h.wantSent(1)
 		if got := strings.Contains(h.msg.sent[0], "PAST DUE"); got != c.late {
 			t.Errorf("at %s: past due = %v, want %v", c.now, got, c.late)
+		}
+		if done := len(h.src.completed) == 1; done == c.late {
+			t.Errorf("at %s: completed in Google = %v, want %v", c.now, done, !c.late)
 		}
 	}
 }

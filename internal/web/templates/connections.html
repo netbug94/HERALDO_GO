@@ -77,7 +77,7 @@
     <span class="badge {{if .Google}}state-connected{{else}}state-unlinked{{end}}">{{if .Google}}connected{{else}}not connected{{end}}</span>
   </div>
   {{if .Google}}
-    <p class="muted">Connected {{ago $d.GoogleSince}}. Heraldo reads your tasks and primary calendar, and marks tasks done after reminding you.</p>
+    <p class="muted">Connected {{ago $d.GoogleSince}}. Heraldo reads your tasks and primary calendar, and marks a task done when its reminder goes out on time.</p>
     <form method="post" action="/google/disconnect" data-confirm="Disconnect Google? Reminders stop until you connect again.">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <button class="danger">Disconnect</button>

@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/netbug94/heraldo-go/internal/clock"
 	"github.com/netbug94/heraldo-go/internal/config"
 	"github.com/netbug94/heraldo-go/internal/google"
+	"github.com/netbug94/heraldo-go/internal/logbuf"
 	"github.com/netbug94/heraldo-go/internal/phone"
 	"github.com/netbug94/heraldo-go/internal/reminders"
 	"github.com/netbug94/heraldo-go/internal/settings"
@@ -48,12 +50,13 @@ type Server struct {
 	limit  *limiter
 	ctx    context.Context
 	env    settings.Values // defaults from .env
+	logs   *logbuf.Buffer
 }
 
 // New builds the dashboard. The session secret is created once and kept in
 // the database, so logins survive restarts.
 func New(ctx context.Context, cfg *config.Config, st *store.Store, eng *reminders.Engine, wa *whatsapp.Manager,
-	g *google.Client, tz *clock.Timezone, env settings.Values, log *slog.Logger) (*Server, error) {
+	g *google.Client, tz *clock.Timezone, env settings.Values, logs *logbuf.Buffer, log *slog.Logger) (*Server, error) {
 	secret, ok, err := st.Get(ctx, "session_secret")
 	if err != nil {
 		return nil, err
@@ -72,7 +75,7 @@ func New(ctx context.Context, cfg *config.Config, st *store.Store, eng *reminder
 	// or password signs everyone out.
 	key := sha256.Sum256([]byte(secret + "\x00" + cfg.DashboardUser + "\x00" + cfg.DashboardPassword))
 	s := &Server{cfg: cfg, st: st, eng: eng, wa: wa, google: g, tz: tz, log: log, secret: key[:],
-		limit: &limiter{next: map[string]attempt{}}, ctx: ctx, pages: map[string]*template.Template{}, env: env}
+		limit: &limiter{next: map[string]attempt{}}, ctx: ctx, pages: map[string]*template.Template{}, env: env, logs: logs}
 
 	funcs := template.FuncMap{
 		"clock": func(t time.Time) string {
@@ -92,7 +95,7 @@ func New(ctx context.Context, cfg *config.Config, st *store.Store, eng *reminder
 			return strings.TrimSuffix(d.String(), "0s") + " ago"
 		},
 	}
-	for _, page := range []string{"login", "tasks", "connections", "settings", "callback"} {
+	for _, page := range []string{"login", "tasks", "connections", "settings", "logs", "callback"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
@@ -132,6 +135,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /settings", s.authed(s.settingsPage))
 	mux.Handle("POST /settings", s.authed(s.settingsSave))
 	mux.Handle("POST /settings/reset", s.authed(s.settingsReset))
+	mux.Handle("GET /logs", s.authed(s.logsPage))
+	mux.Handle("GET /api/logs", s.authed(s.apiLogs))
 	return securityHeaders(mux)
 }
 
@@ -179,12 +184,13 @@ type pageData struct {
 	Google    bool
 	Recipient string
 	Sender    string
+	Warnings  int // setting problems, shown as a dot on the Logs tab
 	Data      any
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, status int, data any) {
 	pd := pageData{Tab: page, Flash: s.takeFlash(w, r), WA: s.wa.Status(), Google: s.google.Connected(),
-		Recipient: s.cfg.RecipientPhone, Sender: s.cfg.SenderPhone, Data: data}
+		Recipient: s.cfg.RecipientPhone, Sender: s.cfg.SenderPhone, Warnings: len(s.cfg.Warnings), Data: data}
 	if sess, ok := r.Context().Value(ctxKey{}).(session); ok {
 		pd.CSRF = s.csrfToken(sess)
 	}
@@ -489,7 +495,6 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 		settings.Summary:   r.PostFormValue(settings.Summary),
 		settings.Heartbeat: heartbeat,
 		settings.AllDay:    r.PostFormValue(settings.AllDay),
-		settings.LeadTime:  r.PostFormValue(settings.LeadTime),
 	}
 	if err := settings.Save(r.Context(), s.st, s.env, values); err != nil {
 		s.back(w, r, "/settings", "err", err.Error())
@@ -511,4 +516,47 @@ func (s *Server) settingsReset(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.back(w, r, "/settings", "err", "Could not reset settings.")
+}
+
+// ---- logs ----
+
+// logLine is a log entry as the Logs tab shows it, in Heraldo's timezone.
+type logLine struct {
+	Seq   int64  `json:"seq"`
+	Time  string `json:"time"`
+	Level string `json:"level"`
+	Msg   string `json:"msg"`
+	Attrs string `json:"attrs"`
+}
+
+func (s *Server) logLines(after int64, limit int) []logLine {
+	loc := s.tz.Location()
+	entries := s.logs.After(after, limit)
+	out := make([]logLine, len(entries))
+	for i, e := range entries {
+		out[i] = logLine{Seq: e.Seq, Time: e.At.In(loc).Format("Jan 2 15:04:05"), Level: e.Level, Msg: e.Msg, Attrs: e.Attrs}
+	}
+	return out
+}
+
+func (s *Server) logsPage(w http.ResponseWriter, r *http.Request) {
+	lines := s.logLines(0, 300)
+	var last int64
+	if len(lines) > 0 {
+		last = lines[len(lines)-1].Seq
+	}
+	s.render(w, r, "logs", http.StatusOK, struct {
+		Warnings []string
+		Lines    []logLine
+		Last     int64
+		Level    string
+		Timezone string
+	}{s.cfg.Warnings, lines, last, s.cfg.LogLevel, s.tz.Location().String()})
+}
+
+// apiLogs returns log lines newer than ?after=, for the live view.
+func (s *Server) apiLogs(w http.ResponseWriter, r *http.Request) {
+	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.logLines(after, 300))
 }

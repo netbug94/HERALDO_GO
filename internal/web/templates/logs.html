@@ -1,0 +1,39 @@
+{{define "title"}}Logs{{end}}
+{{define "content"}}
+{{$d := .Data}}
+<section class="card">
+  <div class="row">
+    <h2>Warnings</h2>
+    {{if $d.Warnings}}<span class="badge warn">{{len $d.Warnings}} active</span>{{else}}<span class="badge ok">none</span>{{end}}
+  </div>
+  {{if $d.Warnings}}
+  <ul class="warnings">
+    {{range $d.Warnings}}<li>{{.}}</li>{{end}}
+  </ul>
+  <p class="muted">These come from your <code>.env</code>. Heraldo is running with the defaults shown. Fix the file, then restart Heraldo (<code>bash scripts/RISE.sh</code>) to clear them.</p>
+  {{else}}
+  <p class="muted">Every setting in <code>.env</code> is valid.</p>
+  {{end}}
+</section>
+
+<section class="card">
+  <div class="row">
+    <div>
+      <h2>Live log</h2>
+      <p class="muted">Recent lines, newest at the bottom, in {{$d.Timezone}}. Log level: {{$d.Level}}.</p>
+    </div>
+    <div class="log-controls">
+      <label class="check"><input type="checkbox" id="log-problems"> Warnings and errors only</label>
+      <button type="button" id="log-pause">Pause</button>
+    </div>
+  </div>
+  <ol class="log" id="log" data-after="{{$d.Last}}" aria-live="polite">
+    {{range $d.Lines}}
+    <li class="lvl-{{.Level}}"><span class="t">{{.Time}}</span> <span class="l">{{.Level}}</span> <span class="m">{{.Msg}}</span>{{if .Attrs}} <span class="a">{{.Attrs}}</span>{{end}}</li>
+    {{else}}
+    <li class="empty">Nothing logged yet.</li>
+    {{end}}
+  </ol>
+  <p class="muted log-status" id="log-status">Updating every 2 seconds.</p>
+</section>
+{{end}}
