@@ -323,6 +323,12 @@ func (s *Store) MarkGoogleDone(ctx context.Context, key string) error {
 
 // Prune deletes occurrences older than the given date, keeping the database small.
 func (s *Store) Prune(ctx context.Context, before string) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM heraldo_occurrences WHERE local_date < ? AND status NOT IN ('missed', 'pending')`, before)
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM heraldo_occurrences WHERE local_date < ? AND status NOT IN ('missed', 'pending')`, before); err != nil {
+		return err
+	}
+	// Daily "already sent" markers such as summary:2026-12-04.
+	_, err := s.DB.ExecContext(ctx, `
+DELETE FROM heraldo_kv
+WHERE (key LIKE 'summary:%' OR key LIKE 'heartbeat:%') AND substr(key, instr(key, ':') + 1) < ?`, before)
 	return err
 }

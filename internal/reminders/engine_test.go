@@ -494,3 +494,56 @@ func TestPastDueStartsAfterTenMinutes(t *testing.T) {
 		}
 	}
 }
+
+// A board without a clock battery can boot with yesterday's time. Heraldo
+// waits for the clock to catch up instead of treating yesterday as today.
+func TestWaitsForClockAfterBoot(t *testing.T) {
+	h := newHarness(t, "2026-12-04 10:00")
+	h.sync() // remembers 10:00 as the last time seen
+	h.eng.clockPoll = 5 * time.Millisecond
+	h.eng.clockMaxWait = 5 * time.Second
+
+	h.at("2026-12-03 23:00") // rebooted with an old time
+	done := make(chan struct{})
+	go func() { h.eng.waitForClock(h.ctx); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("must wait while the clock is behind")
+	case <-time.After(50 * time.Millisecond):
+	}
+	h.at("2026-12-04 10:20") // time server reached
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("must continue once the clock catches up")
+	}
+}
+
+func TestWaitForClockGivesUp(t *testing.T) {
+	h := newHarness(t, "2026-12-04 10:00")
+	h.sync()
+	h.eng.clockPoll = 5 * time.Millisecond
+	h.eng.clockMaxWait = 30 * time.Millisecond
+	h.at("2026-12-01 10:00")
+	done := make(chan struct{})
+	go func() { h.eng.waitForClock(h.ctx); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("must give up after clockMaxWait")
+	}
+}
+
+func TestOldDailyMarkersArePruned(t *testing.T) {
+	h := newHarness(t, "2026-12-04 08:00")
+	_ = h.st.Set(h.ctx, "summary:2026-11-01", "x")
+	_ = h.st.Set(h.ctx, "heartbeat:2026-11-01", "x")
+	_ = h.st.Set(h.ctx, "summary:2026-12-03", "x")
+	h.sync()
+	for key, want := range map[string]bool{"summary:2026-11-01": false, "heartbeat:2026-11-01": false, "summary:2026-12-03": true} {
+		_, ok, _ := h.st.Get(h.ctx, key)
+		if ok != want {
+			t.Errorf("%s kept = %v, want %v", key, ok, want)
+		}
+	}
+}

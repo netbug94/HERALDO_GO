@@ -15,6 +15,12 @@ services:
       - "${HERALDO_BIND:-127.0.0.1}:${HERALDO_PORT:-8080}:8080"
     volumes:
       - heraldo-go-data:/data
+    # Keep Docker's copy of the logs small, so they can't fill the SD card.
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
     deploy:
       resources:
         limits:

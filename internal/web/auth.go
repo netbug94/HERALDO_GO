@@ -138,6 +138,11 @@ func (l *limiter) wait(ip string) time.Duration {
 func (l *limiter) fail(ip string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	for k, old := range l.next { // forget failures older than an hour
+		if time.Since(old.until) > time.Hour {
+			delete(l.next, k)
+		}
+	}
 	a := l.next[ip]
 	a.fails++
 	d := time.Second << min(a.fails-1, 6)

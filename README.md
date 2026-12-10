@@ -104,6 +104,16 @@ The **Settings** tab changes the timezone, summary time, heartbeat (or turns it 
 
 **Travelling?** Change the timezone on the Settings tab, or press **Use this device's timezone** from your phone once it has switched to local time. Google doesn't change the `[HH:MM]` in your task titles, so `[09:00]` means 9:00 wherever Heraldo's timezone is set. Calendar events have real times, so they are converted for you.
 
+## Restarts and power cuts
+
+Heraldo starts again by itself after a crash, a reboot or a power cut, as long as Docker starts at boot (`sudo systemctl enable docker`, the default on most systems). You don't link WhatsApp or connect Google again: both logins, your dashboard settings and the reminder history are kept in the `heraldo-go-data` volume. Your dashboard login survives too.
+
+Reminders that came due while it was off follow the usual rules: same day, sent as soon as it's back (PAST DUE); earlier days, in the morning summary. Nothing is sent twice.
+
+Boards without a clock battery (Orange Pi, Raspberry Pi) can boot with an old time until they reach a time server. If the clock is earlier than Heraldo's last run, Heraldo waits (up to 15 minutes) for it to catch up before sending anything.
+
+`docker compose down -v` deletes the volume, and with it both logins. Plain `docker compose down` keeps everything.
+
 ## Logs and warnings
 
 The **Logs** tab shows any warnings about your `.env` (invalid values replaced by defaults, old or unused setting names) and a live view of Heraldo's log, updated every 2 seconds. It keeps the last 500 lines in memory; the full log is in `bash scripts/LOGS.sh`. A dot on the tab means there are warnings.
@@ -113,8 +123,11 @@ The **Logs** tab shows any warnings about your `.env` (invalid values replaced b
 | Command | What it does |
 |---|---|
 | `bash scripts/RISE.sh` | Build and start, or update after `git pull` |
-| `bash scripts/LOGS.sh` | Follow the logs |
-| `bash scripts/BACKUP.sh` | Save the database to `backups/` |
+| `bash scripts/RESTART.sh` | Restart without rebuilding; also applies `.env` changes |
+| `bash scripts/LOGS.sh` | Follow the logs (Ctrl+C stops watching; Heraldo keeps running) |
+| `bash scripts/BACKUP.sh` | Save everything (WhatsApp link, Google login, settings, history) to `backups/` |
+| `bash scripts/RESTORE.sh` | Put the newest backup back (or pass a file: `bash scripts/RESTORE.sh backups/heraldo-….tar`). Works after a nuke or on a new machine |
+| `bash scripts/NUKE.sh` | Delete Heraldo's container, image and all its data, after you type `nuke`. Only Heraldo's; `.env` and `backups/` are kept |
 | `docker compose down` | Stop Heraldo (your data stays) |
 
 For an uptime monitor, `GET /healthz/ready` answers 200 only while both WhatsApp and Google are connected (503 otherwise). `GET /healthz` only says the program is running.
